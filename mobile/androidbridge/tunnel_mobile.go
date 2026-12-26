@@ -1,0 +1,148 @@
+//go:build android || ios
+
+package androidbridge
+
+import (
+	"context"
+	"net"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	xlog "github.com/xtls/xray-core/common/log"
+	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/platform"
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/transport/internet"
+	"golang.org/x/sys/unix"
+
+	_ "github.com/xtls/xray-core/app/dispatcher"
+	_ "github.com/xtls/xray-core/app/log"
+	_ "github.com/xtls/xray-core/app/proxyman/inbound"
+	_ "github.com/xtls/xray-core/app/proxyman/outbound"
+	_ "github.com/xtls/xray-core/proxy/tun"
+	_ "github.com/xtls/xray-core/proxy/vless/outbound"
+	_ "github.com/xtls/xray-core/transport/internet/raw"
+	_ "github.com/xtls/xray-core/transport/internet/splithttp"
+)
+
+var (
+	tunnelMu     sync.Mutex
+	engine       *core.Instance
+	tunnelFD     = -1
+	dialer       protectedDialer
+	engineCancel context.CancelFunc
+)
+
+func init() { internet.UseAlternativeSystemDialer(&dialer) }
+
+// CoreVersion reports the embedded Xray engine version.
+func CoreVersion() string { return core.Version() }
+
+// Start duplicates the service-owned TUN FD. Kotlin retains the original across
+// reconnects. Start and Stop return only stable codes, never engine log strings.
+func Start(link, endpointIP string, fd int32, protector SocketProtector) (code string) {
+	started := time.Now()
+	tunnelMu.Lock()
+	defer tunnelMu.Unlock()
+	if engine != nil {
+		return "engine_busy"
+	}
+	item, cfg := parseLink(link)
+	ip := net.ParseIP(endpointIP)
+	engineDiag.beginSession(link, ip)
+	defer func() {
+		engineDiag.startResult(code, time.Since(started))
+		if code != "" {
+			engineDiag.endSession()
+		}
+	}()
+	if item.Issue != "" || ip == nil || protector == nil {
+		return "invalid_profile"
+	}
+
+	port := configureRuntimeOutbound(cfg, ip)
+	config, err := buildEngineConfig(cfg, tunInboundJSON())
+	if err != nil {
+		return "engine_config"
+	}
+
+	dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return "tun_failed"
+	}
+	// The TUN constructor also sets nonblocking. Preflight it while we still own
+	// cleanup.
+	if err := unix.SetNonblock(dup, true); err != nil {
+		_ = unix.Close(dup)
+		return "tun_failed"
+	}
+	tunnelFD = dup
+	// The engine reads from a duplicate of its own and closes it when it stops.
+	if err := os.Setenv(platform.TunFdKey, strconv.Itoa(dup)); err != nil {
+		stopLocked()
+		return "tun_failed"
+	}
+	defer os.Unsetenv(platform.TunFdKey)
+
+	engine, err = core.New(config)
+	if err != nil {
+		stopLocked()
+		return "engine_start"
+	}
+	// The engine's own logger is registered by core.New; keep redacted
+	// warnings and connection failures for the report instead.
+	xlog.RegisterHandler(engineDiag)
+	observeOutbound(engine, engineDiag)
+	ctx, cancel := context.WithCancel(context.Background())
+	engineCancel = cancel
+	dialer.mu.Lock()
+	dialer.engine = engine
+	dialer.target = &dialTarget{
+		address:   xnet.TCPDestination(xnet.IPAddress(ip), xnet.Port(port)),
+		protector: protector, ctx: ctx,
+	}
+	dialer.mu.Unlock()
+	if err := engine.Start(); err != nil {
+		stopLocked()
+		return "engine_start"
+	}
+	return ""
+}
+
+// Status reports whether the native packet engine has started.
+func Status() string {
+	tunnelMu.Lock()
+	defer tunnelMu.Unlock()
+	if engine != nil {
+		return "running"
+	}
+	return "stopped"
+}
+
+// Stop closes the engine and its descriptor without releasing the service TUN.
+func Stop() {
+	tunnelMu.Lock()
+	defer tunnelMu.Unlock()
+	stopLocked()
+	engineDiag.endSession()
+}
+
+func stopLocked() {
+	dialer.mu.Lock()
+	if engineCancel != nil {
+		engineCancel()
+		engineCancel = nil
+	}
+	dialer.target, dialer.engine = nil, nil
+	dialer.mu.Unlock()
+	if engine != nil {
+		_ = engine.Close()
+		engine = nil
+	}
+	if tunnelFD >= 0 {
+		_ = unix.Close(tunnelFD)
+		tunnelFD = -1
+	}
+}

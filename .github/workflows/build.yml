@@ -1,0 +1,124 @@
+name: iOS
+
+# Hosted macOS runners are expensive, so this workflow runs on demand only.
+# Run scripts/check_local.sh locally before marking a PR ready.
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Validation or package to run
+        type: choice
+        options: [test, package, all]
+        default: test
+        required: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build XrayKeeper Tunnel and Packet Tunnel
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      XRAYKEEPER_IOS_BUILD_NUMBER: ${{ vars.XRAYKEEPER_IOS_BUILD_NUMBER || '4' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: |
+            .go-version
+            XRAYKEEPER_CORE_COMMIT
+            MOBILE_TOOL_VERSION
+      - name: Prepare the pinned XrayKeeper source
+        run: python3 scripts/prepare_core.py
+      - name: Test the Go bridge
+        run: go -C .build/core test ./mobile/androidbridge
+      - name: Scan Go bridge dependencies
+        run: .build/core/apps/ios/build-core.sh --audit-only
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Identify the Xcode toolchain
+        id: xcode
+        run: echo "digest=$(xcodebuild -version | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore the iOS core
+        id: core-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .build/core/apps/ios/Frameworks/MobileCore.xcframework
+          key: ios-core-${{ runner.arch }}-${{ steps.xcode.outputs.digest }}-${{ hashFiles('.go-version', 'overlay-paths.txt', 'XRAYKEEPER_CORE_COMMIT', 'MOBILE_TOOL_VERSION', 'apps/ios/build-core.sh', 'mobile/**') }}
+      - name: Build Xray for iOS and the simulator
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        run: .build/core/apps/ios/build-core.sh
+      - name: Cache the built iOS core
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .build/core/apps/ios/Frameworks/MobileCore.xcframework
+          key: ${{ steps.core-cache.outputs.cache-primary-key }}
+      - name: Generate the iOS project
+        working-directory: .build/core/apps/ios
+        run: |
+          [[ "$XRAYKEEPER_IOS_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]]
+          xcodegen generate
+      - name: Run native tests on an iPhone simulator
+        if: inputs.scope != 'package'
+        working-directory: .build/core/apps/ios
+        run: |
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for devices in json.load(sys.stdin)["devices"].values() for d in devices if d["name"].startswith("iPhone")))')"
+          xcodebuild -project XrayKeeperTunnel.xcodeproj -scheme XrayKeeperTunnel \
+            -configuration Debug -destination "id=$device" \
+            -derivedDataPath DerivedData ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$XRAYKEEPER_IOS_BUILD_NUMBER" test
+      - name: Build the unsigned simulator app
+        if: inputs.scope == 'package'
+        working-directory: .build/core/apps/ios
+        run: |
+          xcodebuild -project XrayKeeperTunnel.xcodeproj -scheme XrayKeeperTunnel \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$XRAYKEEPER_IOS_BUILD_NUMBER" build
+      - name: Verify and archive the simulator app
+        if: inputs.scope != 'test'
+        id: simulator
+        working-directory: .build/core/apps/ios
+        run: |
+          version="$(cat ../../APP_VERSION)"
+          staging="$(mktemp -d "$RUNNER_TEMP/xraykeeper-ios-package.XXXXXXXX")"
+          trap 'rm -rf -- "$staging"' EXIT
+          ditto DerivedData/Build/Products/Debug-iphonesimulator/XrayKeeperTunnel.app "$staging/XrayKeeperTunnel.app"
+          find "$staging/XrayKeeperTunnel.app" -type d -name '*.xctest' -prune -exec rm -rf -- {} +
+          ditto -c -k --sequesterRsrc --keepParent "$staging/XrayKeeperTunnel.app" XrayKeeperTunnel-simulator.zip
+          python3 "$GITHUB_WORKSPACE/scripts/check_mobile_artifact.py" --ios-version "$version" \
+            --ios-build "$XRAYKEEPER_IOS_BUILD_NUMBER" XrayKeeperTunnel-simulator.zip
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Upload the tested simulator app
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.scope != 'test'
+        with:
+          name: xraykeeper-tunnel-ios-simulator-${{ steps.simulator.outputs.version }}
+          path: .build/core/apps/ios/XrayKeeperTunnel-simulator.zip
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+      - name: Download instructions
+        if: inputs.scope != 'test'
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          APP_VERSION: ${{ steps.simulator.outputs.version }}
+        run: |
+          {
+            printf '### XrayKeeper Tunnel for iOS %s\n\n' "$APP_VERSION"
+            printf '[Download the simulator app](%s)\n\n' "$ARTIFACT_URL"
+            printf 'Commit %s\n\n' "$(git rev-parse HEAD)"
+            echo 'Use Xcode Simulator for this archive. A physical iPhone requires a signed build.'
+          } >> "$GITHUB_STEP_SUMMARY"

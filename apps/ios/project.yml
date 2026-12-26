@@ -1,0 +1,81 @@
+name: XrayKeeperTunnel
+options:
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: '16.0'
+configFiles:
+  Debug: Version.xcconfig
+  Release: Version.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    OTHER_LDFLAGS: '$(inherited) -lresolv'
+    CURRENT_PROJECT_VERSION: '4'
+    # App ID of the app; the extension adds .PacketTunnel. Override it when signing
+    # with a team that cannot register this ID (scripts/install_device.sh BUNDLE_ID=...).
+    XRAYKEEPER_BUNDLE_ID: io.github.agentram.xraykeeper.tunnel
+    XRAYKEEPER_KEYCHAIN_GROUP: '$(AppIdentifierPrefix)io.github.agentram.xraykeeper.tunnel.shared'
+targets:
+  XrayKeeperTunnel:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(XRAYKEEPER_BUNDLE_ID)
+        PRODUCT_MODULE_NAME: XrayKeeperTunnel
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Shared/Tunnel.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": App/Simulator.entitlements
+    dependencies:
+      - target: PacketTunnel
+      - framework: Frameworks/MobileCore.xcframework
+        embed: false
+  PacketTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Tunnel
+      - path: Shared/AccessStorage.swift
+      - path: Shared/TunnelDiagnostics.swift
+      - path: Shared/ConnectionPolicy.swift
+      - path: Shared/TunnelSupervisor.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(XRAYKEEPER_BUNDLE_ID).PacketTunnel
+        APPLICATION_EXTENSION_API_ONLY: YES
+        INFOPLIST_FILE: Tunnel/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Shared/Tunnel.entitlements
+    dependencies:
+      - framework: Frameworks/MobileCore.xcframework
+        embed: false
+  XrayKeeperTunnelTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.agentram.xraykeeper.tunnel.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: XrayKeeperTunnel
+  XrayKeeperTunnelUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.agentram.xraykeeper.tunnel.uitests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: XrayKeeperTunnel
+schemes:
+  XrayKeeperTunnel:
+    build:
+      targets:
+        XrayKeeperTunnel: all
+        PacketTunnel: all
+    test:
+      targets:
+        - XrayKeeperTunnelTests
+        - XrayKeeperTunnelUITests
