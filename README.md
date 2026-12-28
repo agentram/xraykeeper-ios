@@ -31,10 +31,10 @@
 > [!TIP]
 > **Got a QR code and want to connect today?** XrayKeeper Tunnel is not in the App Store yet. If your code or link starts with `vless://`, use a VPN app that supports VLESS: the [client guide](https://github.com/agentram/xraykeeper/blob/main/docs/clients.md#en-section-3) shows which one and how. A code that starts with `OT1:` works only in XrayKeeper Tunnel: ask the person who sent it for a `vless://` link.
 
-Version **0.6.1**. [Build the app](#build-the-app) · [Connect](#connect) · [User guide](docs/guide.md) · [All documentation](docs/README.md)
+Version **0.6.2**. [Build the app](#build-the-app) · [Connect](#connect) · [User guide](docs/guide.md) · [All documentation](docs/README.md)
 
 > [!IMPORTANT]
-> The app has been tested in the iOS simulator, which cannot carry VPN traffic. **A signed build has not been tested on a physical iPhone yet.** To install it on an iPhone, you need a Mac and a paid Apple Developer Program membership.
+> The app is **source code only**: there is no download. To install it on an iPhone, you need a Mac and a paid Apple Developer Program membership.
 
 ## What you need
 
@@ -93,11 +93,12 @@ flowchart LR
 - [XrayKeeper Core](https://github.com/agentram/xraykeeper): the server software and its command line.
 - [XrayKeeper Desk](https://github.com/agentram/xraykeeper-desk): a desktop app to manage servers and share access.
 - [XrayKeeper Tunnel for Android](https://github.com/agentram/xraykeeper-android): the same app for Android.
+- [Packages](https://github.com/agentram/homebrew-tap) for Homebrew and Scoop, and the [website](https://agentram.github.io/xraykeeper/).
 
 ## Help
 
 - [Troubleshooting](docs/troubleshooting.md)
-- [Questions](https://github.com/agentram/xraykeeper/discussions) and [bug reports](https://github.com/agentram/xraykeeper-ios/issues). Never post your QR code, setup code or link.
+- The project is new. If something does not work, tell us your iPhone, the version and what happened: [bug reports](https://github.com/agentram/xraykeeper-ios/issues), or [questions](https://github.com/agentram/xraykeeper/discussions). Never post your QR code, setup code or link.
 - [Security problems](SECURITY.md): report them privately.
 - [Contributing](CONTRIBUTING.md) and [changelog](CHANGELOG.md)
 
