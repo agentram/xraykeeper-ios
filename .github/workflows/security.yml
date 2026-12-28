@@ -24,10 +24,8 @@ jobs:
   trivy:
     name: Trivy FS Scan
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      TRIVY_VERSION: v0.77.0
     steps:
       - name: Checkout
         # actions/checkout v7.0.1
@@ -35,10 +33,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Trivy
-        run: |
-          set -euo pipefail
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b "$HOME/.local/bin" "$TRIVY_VERSION"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        # The version and its checksum are in Core, for all repositories of the project.
+        uses: agentram/xraykeeper/.github/actions/trivy@96e211abb349057671c017a94872ecf926c66cd9
       - name: Scan for vulnerabilities, misconfiguration and secrets
         run: trivy fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
