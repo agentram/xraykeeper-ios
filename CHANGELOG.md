@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- The README says clearly that the app is source code only. The app itself is the same as 0.6.1.
+
 ## 0.6.1
 
 - The diagnostic report stays readable when a subscription link has ordinary values such as `raw=true` or a number. Links, keys, IDs and server names are still removed, also when they are nested or escaped.
